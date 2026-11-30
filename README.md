@@ -139,9 +139,20 @@ non privilégié, sans accès au réseau local**. Idéalement, les conversions d
 - **IP réelle du visiteur** : derrière un reverse proxy, uvicorn avec
   `--proxy-headers --forwarded-allow-ips=<ip du proxy>`, sinon tous partagent le même quota
   (2 tâches en cours et 60 par heure pour l'ensemble des utilisateurs).
-- **Taille des envois au proxy** : l'application n'en limite aucune, c'est donc la limite du proxy
-  qui s'applique (sous nginx, `client_max_body_size 0;` la désactive, et ses délais doivent laisser
-  passer un long envoi) ; un tunnel Cloudflare gratuit limite les envois à 100 Mo.
+- **Gros fichiers au proxy** : l'application ne limite aucune taille, ce sont donc les réglages du
+  proxy qui comptent. Sous nginx (avec Nginx Proxy Manager : onglet « Advanced » du site), pour ce
+  site seulement :
+
+  ```nginx
+  client_max_body_size 0;        # aucune limite d'envoi
+  proxy_request_buffering off;   # l'envoi est transmis au fil de l'eau
+  proxy_max_temp_file_size 0;    # pas de tampon disque pour les téléchargements
+  ```
+
+  Ne pas mettre la première ligne sans la deuxième : le proxy écrirait chaque envoi en entier sur son
+  propre disque avant de le transmettre, et les refus de l'application n'arriveraient qu'après. Sans
+  la troisième, il peut écrire jusqu'à 1 Go par téléchargement. Ses délais doivent aussi laisser
+  passer un long envoi. Un tunnel Cloudflare gratuit limite les envois à 100 Mo.
 - **HTTPS obligatoire** (PWA, partage mobile) ; `Strict-Transport-Security` au proxy.
 - **YouTube** bloque souvent les IP de datacenter ; tester sur l'hébergeur choisi.
 - **yt-dlp à jour**, **FFmpeg** et **LibreOffice** présents sur le serveur.
