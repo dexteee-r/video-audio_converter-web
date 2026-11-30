@@ -28,10 +28,11 @@ ProgressCb = Callable[[dict], None]
 
 
 class DownloaderError(Exception):
-    def __init__(self, code: str, detail: str = ""):
+    def __init__(self, code: str, detail: str = "", meta: Optional[dict] = None):
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
         self.detail = detail
+        self.meta = meta or {}     # figures the UI can show (e.g. sizes)
 
 
 def ffmpeg_available() -> bool:
@@ -82,12 +83,55 @@ def _check_duration(info: dict) -> None:
         raise DownloaderError("too_long", str(limit))
 
 
+def _size_error(size_bytes: float = 0) -> DownloaderError:
+    meta = {"limit_mb": config.MAX_FILESIZE_MB}
+    if size_bytes:
+        meta["size_mb"] = round(size_bytes / (1024 * 1024))
+    return DownloaderError("download_too_large", meta=meta)
+
+
+def _check_size(info: dict, clip_start: Optional[float], clip_end: Optional[float]) -> None:
+    """Refuse an oversized download up front, from the sizes the site announces."""
+    limit = config.MAX_FILESIZE_MB * 1024 * 1024
+    if not limit:
+        return
+    formats = info.get("requested_formats") or [info]
+    size = sum(f.get("filesize") or f.get("filesize_approx") or 0 for f in formats)
+    duration = info.get("duration")
+    if duration and (clip_start or clip_end is not None):
+        # Only the excerpt is fetched: scale the announced size accordingly.
+        end = min(clip_end if clip_end is not None else duration, duration)
+        size *= max(0, end - (clip_start or 0)) / duration
+    if size > limit:
+        raise _size_error(size)
+
+
+class _SizeWatch:
+    """yt-dlp logger. When a stream exceeds max_filesize, yt-dlp raises nothing:
+    it prints a message, drops that stream and carries on with the others."""
+
+    def __init__(self) -> None:
+        self.too_large = False
+
+    def debug(self, message: str) -> None:
+        if "larger than max-filesize" in message:
+            self.too_large = True
+
+    info = debug
+
+    def warning(self, message: str) -> None:
+        pass
+
+    def error(self, message: str) -> None:
+        pass                       # failures also raise, and are mapped from there
+
+
 def _map_error(exc: Exception) -> DownloaderError:
     """Translate a yt-dlp failure into a stable error code for the UI."""
     text = str(exc)
     low = text.lower()
     if "max-filesize" in low:
-        return DownloaderError("too_large", text)
+        return _size_error()
     if "unsupported url" in low:
         return DownloaderError("unsupported_url", text)
     if "sign in" in low or "confirm you" in low or "bot" in low:
@@ -263,11 +307,16 @@ def download(
 
     opts["progress_hooks"] = [guarded_progress_hook]
     opts["postprocessor_hooks"] = [postprocessor_hook]
+    watch = _SizeWatch()
+    opts["logger"] = watch
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = _single_entry(ydl.extract_info(url, download=False))
             _check_duration(info)
+            _check_size(info, clip_start, clip_end)
+            if info.get("requested_formats") and not ffmpeg_available():
+                raise DownloaderError("ffmpeg_missing")   # video + audio could not be merged
             result = ydl.process_ie_result(info, download=True)
     except DownloaderError:
         raise
@@ -276,7 +325,9 @@ def download(
     except Exception as exc:  # noqa: BLE001 - map every extractor/ffmpeg failure
         raise _map_error(exc) from exc
 
-    media = _locate_media(result, out_dir)
+    if watch.too_large:            # size was unknown up front: whatever is there is partial
+        raise _size_error()
+    media = _locate_media(result)
     final = _bundle_extras(media, out_dir)
     return {"filepath": final, "title": result.get("title") or media.stem}
 
@@ -285,17 +336,17 @@ def _output_files(out_dir: Path) -> list[Path]:
     return [p for p in out_dir.iterdir() if p.is_file() and p.suffix not in _TEMP_SUFFIXES]
 
 
-def _locate_media(result: dict, out_dir: Path) -> Path:
-    """Find the finished media file: trust yt-dlp first, fall back to the job folder."""
+def _locate_media(result: dict) -> Path:
+    """The finished media file, exactly as yt-dlp reports it.
+
+    Never guess from the job folder: when a stream is refused or fails, what is
+    left there is only a piece (such as the audio of a video).
+    """
     for item in result.get("requested_downloads") or []:
         path = item.get("filepath")
         if path and Path(path).exists():
             return Path(path)
-
-    candidates = _output_files(out_dir)
-    if not candidates:
-        raise DownloaderError("no_output")
-    return max(candidates, key=lambda p: p.stat().st_size)
+    raise DownloaderError("no_output")
 
 
 def _bundle_extras(media: Path, out_dir: Path) -> Path:
@@ -307,7 +358,9 @@ def _bundle_extras(media: Path, out_dir: Path) -> Path:
     archive = out_dir / f"{media.stem}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(files):
-            zf.write(f, arcname=f.name)
+            # Media is already compressed: deflating gigabytes costs minutes for nothing.
+            method = zipfile.ZIP_STORED if f == media else zipfile.ZIP_DEFLATED
+            zf.write(f, arcname=f.name, compress_type=method)
     for f in files:
         f.unlink(missing_ok=True)
     return archive

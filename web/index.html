@@ -3,148 +3,209 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ytconverter — télécharge vidéo et audio, sans pub</title>
-  <meta name="description" content="Colle un ou plusieurs liens YouTube, TikTok, Instagram, Vimeo… et récupère la vidéo (MP4) ou l'audio (MP3). Sans pub, sans compte." />
-  <meta name="theme-color" content="#0a0a0f" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>ytconverter — télécharge et convertis, sans pub</title>
+  <meta name="description" content="Télécharge vidéo et audio depuis YouTube, TikTok, Instagram… et convertis tes fichiers vidéo, audio, images et documents. Sans pub, sans compte." />
+  <meta name="theme-color" content="#050505" />
+  <!-- use-credentials: without it the manifest is fetched anonymously and fails behind a login. -->
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="preload" href="/fonts/doto-latin-900-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="scanlines" aria-hidden="true"></div>
+  <canvas id="bg" aria-hidden="true"></canvas>
 
   <header class="topbar">
     <a class="logo" href="/" aria-label="ytconverter">
-      <span class="logo-mark">&gt;_</span>
-      <span class="logo-text">yt<span>converter</span></span>
+      <svg viewBox="0 0 11 11" aria-hidden="true"><path fill="#ff8a2a" d="M0 0h3v3H0zM8 0h3v3H8zM0 8h3v3H0zM4 8h3v3H4zM8 4h3v3H8z"/><path fill="#ffd75e" d="M4 4h3v3H4z"/></svg>
+      <span>ytconverter</span>
     </a>
+    <nav>
+      <a href="#machine" data-go="download" data-i18n="nav.download">Télécharger</a>
+      <a href="#machine" data-go="convert" data-i18n="nav.convert">Convertir</a>
+      <a href="#formats" data-go="formats" data-i18n="nav.formats">Formats</a>
+    </nav>
     <div class="top-right">
       <button type="button" class="top-btn hidden" id="installBtn" data-i18n="pwa.install">Installer</button>
       <div class="lang" role="group" aria-label="Language / Langue">
-        <button type="button" class="lang-btn" data-lang="fr" aria-pressed="true">FR</button>
-        <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        <button type="button" data-lang="fr" aria-pressed="true">FR</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
       </div>
-      <span class="status" id="status" aria-live="polite">
-        <i class="dot"></i><span class="status-text" id="statusText">connexion…</span>
-      </span>
+      <span class="server" id="status" aria-live="polite"><i class="dot"></i><span class="status-text" id="statusText">connexion…</span></span>
     </div>
   </header>
 
-  <main class="page">
+  <main>
     <section class="hero">
-      <h1><span class="prompt">&gt; </span><span data-i18n="hero.l1">Colle un lien.</span><br /><span data-i18n="hero.l2">Récupère le fichier</span><span class="cursor">&#9608;</span></h1>
-      <p class="sub" data-i18n="hero.sub">YouTube, TikTok, Instagram, Vimeo et 1000+ sites. Vidéo en MP4, audio en MP3 — sans pub, sans compte.</p>
+      <h1 class="hero-title"><span data-i18n-scramble="hero.title1">Colle</span><span data-i18n-scramble="hero.title2">Convertis</span></h1>
+      <div class="hero-copy">
+        <p class="kicker" data-i18n="hero.kicker">téléchargeur + convertisseur</p>
+        <p class="lead"><span data-i18n="hero.lead_a">Un lien ou un fichier entre,</span> <b data-i18n="hero.lead_b">le bon format sort</b>. <span data-i18n="hero.lead_c">Vidéo, audio, images et documents. Sans pub, sans compte.</span></p>
+      </div>
+      <ul class="stats">
+        <li><span data-i18n="stat.sites">Sites pris en charge</span><strong>1000+</strong></li>
+        <li><span data-i18n="stat.formats">Formats de sortie</span><strong id="statFormats">—</strong></li>
+        <li><span data-i18n="stat.ads">Publicités</span><strong>0</strong></li>
+      </ul>
+      <div class="stage">
+        <canvas id="mascot" aria-hidden="true"></canvas>
+        <p class="speech" id="speech" aria-live="polite"></p>
+      </div>
     </section>
 
-    <!-- paste bar -->
-    <form class="paste" id="pasteForm" autocomplete="off">
-      <span class="paste-prompt" aria-hidden="true">&gt;</span>
-      <label class="sr-only" for="urlInput" data-i18n="paste.label">Lien du média (un ou plusieurs)</label>
-      <input id="urlInput" type="text" inputmode="url" spellcheck="false" autocapitalize="off"
-             data-i18n-ph="paste.ph" placeholder="https://www.youtube.com/watch?v=…" />
-      <button type="button" class="paste-btn" id="pasteBtn" data-i18n-title="paste.paste_title" title="Coller depuis le presse-papiers">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>
-        <span data-i18n="paste.paste">Coller</span>
-      </button>
-      <button type="submit" class="add-btn" id="addBtn">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span data-i18n="paste.add">Ajouter</span>
-      </button>
-    </form>
-
-    <p class="notice hidden" id="notice" role="alert"></p>
-
-    <!-- queue of links -->
-    <section class="workspace hidden" id="workspace">
-      <div class="optbar">
-        <div class="seg" role="group" data-i18n-aria="opt.type" aria-label="Type de fichier">
-          <button type="button" class="seg-btn" id="tabVideo" data-kind="video" aria-pressed="true">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
-            <span data-i18n="opt.video">Vidéo</span>
-          </button>
-          <button type="button" class="seg-btn" id="tabAudio" data-kind="audio" aria-pressed="false">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg>
-            <span data-i18n="opt.audio">Audio</span>
-          </button>
-        </div>
-
-        <div class="selects" id="videoOpts">
-          <label class="field"><span data-i18n="opt.quality">Qualité</span><select id="quality"></select></label>
-          <label class="field"><span data-i18n="opt.format">Format</span><select id="videoFormat"></select></label>
-        </div>
-        <div class="selects hidden" id="audioOpts">
-          <label class="field"><span data-i18n="opt.format">Format</span><select id="audioFormat"></select></label>
-          <label class="field" id="bitrateField"><span data-i18n="opt.bitrate">Débit</span><select id="bitrate"></select></label>
-        </div>
-
-        <div class="toggles">
-          <label class="toggle"><input type="checkbox" id="optSubs" /><span data-i18n="opt.subs">Sous-titres</span></label>
-          <label class="toggle"><input type="checkbox" id="optThumb" /><span data-i18n="opt.thumb">Miniature</span></label>
-        </div>
+    <section class="machine" id="machine">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-download" data-tab="download" aria-controls="pane-download" aria-selected="true" data-i18n="tab.download">Télécharger un lien</button>
+        <button type="button" role="tab" id="tab-convert" data-tab="convert" aria-controls="pane-convert" aria-selected="false" data-i18n="tab.convert">Convertir un fichier</button>
       </div>
 
-      <ul class="items" id="items"></ul>
+      <!-- ================= download a link ================= -->
+      <div class="pane" id="pane-download" role="tabpanel" aria-labelledby="tab-download">
+        <form class="urlrow" id="dlForm" autocomplete="off">
+          <label class="sr-only" for="urlInput" data-i18n="dl.paste_label">Lien du média (un ou plusieurs)</label>
+          <input id="urlInput" type="text" inputmode="url" spellcheck="false" autocapitalize="off"
+                 data-i18n-ph="dl.ph" placeholder="https://www.youtube.com/watch?v=…" />
+          <button type="button" class="btn" id="pasteBtn" data-i18n-title="dl.paste_title" title="Coller depuis le presse-papiers">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4H9zM15 5h4v16H5V5h4"/></svg>
+            <span data-i18n="dl.paste">Coller</span>
+          </button>
+          <button type="submit" class="cta" id="addBtn" data-i18n="dl.add">Ajouter</button>
+        </form>
+        <p class="notice hidden" id="dlNotice" role="alert"></p>
 
-      <div class="actions">
-        <button type="button" class="dl" id="runBtn">
-          <span class="dl-fill" id="runFill"></span>
-          <span class="dl-label" id="runLabel">Télécharger</span>
-        </button>
-        <button type="button" class="btn-ghost" id="clearBtn" data-i18n="run.clear">Vider</button>
+        <div class="options">
+          <div class="seg" role="group" data-i18n-aria="opt.type" aria-label="Type de fichier">
+            <button type="button" id="kindVideo" aria-pressed="true" data-i18n="opt.video">Vidéo</button>
+            <button type="button" id="kindAudio" aria-pressed="false" data-i18n="opt.audio">Audio</button>
+          </div>
+          <div class="selects" id="videoOpts">
+            <label class="field"><span data-i18n="opt.quality">Qualité</span><select id="quality"></select></label>
+            <label class="field"><span data-i18n="opt.format">Format</span><select id="videoFormat"></select></label>
+          </div>
+          <div class="selects hidden" id="audioOpts">
+            <label class="field"><span data-i18n="opt.format">Format</span><select id="audioFormat"></select></label>
+            <label class="field" id="bitrateField"><span data-i18n="opt.bitrate">Débit</span><select id="bitrate"></select></label>
+          </div>
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="optSubs" /><span data-i18n="opt.subs">Sous-titres</span></label>
+            <label class="toggle"><input type="checkbox" id="optThumb" /><span data-i18n="opt.thumb">Miniature</span></label>
+          </div>
+        </div>
+
+        <ul class="rows hidden" id="dlItems"></ul>
+        <p class="example" id="dlExample">
+          <span data-i18n="example.lead">Pas de lien sous la main ?</span>
+          <button type="button" class="link-btn" id="exampleBtn" data-i18n="example.cta">Essaie avec un exemple</button>
+        </p>
+
+        <div class="run">
+          <div class="run-buttons">
+            <button type="button" class="cta big" id="dlRun">En attente d'un lien</button>
+            <button type="button" class="btn hidden" id="dlClear">Vider</button>
+          </div>
+          <canvas class="flow" id="dlFlow" aria-hidden="true"></canvas>
+        </div>
+        <p class="hint" id="dlHint"></p>
       </div>
-      <p class="hint" id="hint"></p>
+
+      <!-- ================= convert a file ================= -->
+      <div class="pane hidden" id="pane-convert" role="tabpanel" aria-labelledby="tab-convert">
+        <div class="drop" id="drop">
+          <h2 data-i18n="conv.drop_title">Dépose tes fichiers ici</h2>
+          <button type="button" class="cta" id="pickBtn" data-i18n="conv.pick">Choisir des fichiers</button>
+          <p id="dropHint"></p>
+          <p class="doc-off hidden" id="docNotice" data-i18n="conv.doc_off">Documents indisponibles sur ce serveur pour le moment.</p>
+          <input type="file" id="fileInput" class="hidden" multiple />
+        </div>
+        <p class="notice hidden" id="convNotice" role="alert"></p>
+
+        <ul class="rows hidden" id="convItems"></ul>
+
+        <div class="run">
+          <div class="run-buttons">
+            <button type="button" class="cta big" id="convRun">En attente d'un fichier</button>
+            <button type="button" class="btn hidden" id="convClear">Vider</button>
+          </div>
+          <canvas class="flow" id="convFlow" aria-hidden="true"></canvas>
+        </div>
+        <p class="hint" id="convHint"></p>
+      </div>
     </section>
 
-    <ul class="features" id="features">
-      <li><b data-i18n="feat.1.t">Sans pub</b><span data-i18n="feat.1.d">Pas de pop-up, pas de redirection.</span></li>
-      <li><b data-i18n="feat.2.t">Qualité d'origine</b><span data-i18n="feat.2.d">Jusqu'à la 4K quand la source le permet.</span></li>
-      <li><b data-i18n="feat.3.t">1000+ sites</b><span data-i18n="feat.3.d">Propulsé par yt-dlp et FFmpeg.</span></li>
-    </ul>
+    <div class="marquee" aria-hidden="true"><div id="marquee"></div></div>
+
+    <section class="formats" id="formats">
+      <h2 data-i18n="formats.title">Tout ce qui se convertit</h2>
+      <div class="fgrid" id="formatGrid"></div>
+    </section>
   </main>
 
-  <footer class="foot">
-    <span data-i18n="foot.legal">Respecte le droit d'auteur et les conditions des plateformes : télécharge uniquement ce que tu as le droit de copier.</span>
-  </footer>
+  <footer><span data-i18n="foot.legal">Respecte le droit d'auteur et les conditions des plateformes : télécharge uniquement ce que tu as le droit de copier.</span></footer>
 
-  <!-- one row of the queue -->
-  <template id="rowTpl">
-    <li class="item">
-      <div class="item-main">
-        <div class="thumb">
-          <img alt="" referrerpolicy="no-referrer" />
-          <span class="thumb-dur"></span>
-        </div>
-        <div class="item-meta">
-          <div class="item-title"></div>
-          <div class="item-sub"></div>
-          <div class="item-status"></div>
-        </div>
-        <div class="item-actions">
-          <button type="button" class="icon-btn clip-btn" data-i18n-title="item.clip" data-i18n-aria="item.clip" aria-expanded="false">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>
-          </button>
-          <button type="button" class="icon-btn save-btn" data-i18n-title="item.save" data-i18n-aria="item.save">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
-          </button>
-          <button type="button" class="icon-btn retry-btn" data-i18n-title="item.retry" data-i18n-aria="item.retry">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
-          </button>
-          <button type="button" class="icon-btn rm-btn" data-i18n-title="item.remove" data-i18n-aria="item.remove">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-          </button>
-        </div>
+  <button type="button" class="companion away" id="companion" data-i18n-title="mascot.back" data-i18n-aria="mascot.back">
+    <canvas id="companionCanvas" aria-hidden="true"></canvas>
+  </button>
+
+  <div class="picker hidden" id="picker" role="dialog" data-i18n-aria="conv.target"></div>
+
+  <!-- one row of the download queue -->
+  <template id="linkTpl">
+    <li class="row link">
+      <div class="thumb"><img alt="" referrerpolicy="no-referrer" /><span class="thumb-dur"></span></div>
+      <div class="meta"><b class="title"></b><small class="sub"></small><small class="status"></small></div>
+      <div class="actions">
+        <button type="button" class="icon-btn clip-btn" data-i18n-title="item.clip" data-i18n-aria="item.clip" aria-expanded="false">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>
+        </button>
+        <button type="button" class="icon-btn save-btn" data-i18n-title="item.save" data-i18n-aria="item.save">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+        </button>
+        <button type="button" class="icon-btn retry-btn" data-i18n-title="item.retry" data-i18n-aria="item.retry">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
+        </button>
+        <button type="button" class="icon-btn rm-btn" data-i18n-title="item.remove" data-i18n-aria="item.remove">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
       </div>
-      <div class="item-bar" aria-hidden="true"><i></i></div>
       <div class="clip hidden">
         <label class="field"><span data-i18n="clip.start">Début</span><input class="clip-start" type="text" inputmode="decimal" placeholder="0:00" autocomplete="off" /></label>
         <label class="field"><span data-i18n="clip.end">Fin</span><input class="clip-end" type="text" inputmode="decimal" autocomplete="off" /></label>
         <p class="clip-note"><span data-i18n="clip.hint">Format 1:20 ou 1:02:03.</span> <b class="clip-err"></b></p>
       </div>
+      <i class="bar" aria-hidden="true"></i>
     </li>
   </template>
 
-  <script src="/i18n.js"></script>
-  <script src="/app.js"></script>
+  <!-- one row of the conversion queue -->
+  <template id="fileTpl">
+    <li class="row file">
+      <span class="ext"></span>
+      <div class="meta"><b class="title"></b><small class="sub"></small><small class="status"></small></div>
+      <svg class="to" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+      <button type="button" class="target" aria-haspopup="dialog">
+        <span class="target-fmt"></span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="actions">
+        <button type="button" class="icon-btn gear-btn" aria-expanded="false">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.8 2.8M16.2 16.2 19 19M19 5l-2.8 2.8M7.8 16.2 5 19"/></svg>
+        </button>
+        <button type="button" class="icon-btn save-btn">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+        </button>
+        <button type="button" class="icon-btn retry-btn">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
+        </button>
+        <button type="button" class="icon-btn rm-btn">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="settings hidden"></div>
+      <i class="bar" aria-hidden="true"></i>
+    </li>
+  </template>
+
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

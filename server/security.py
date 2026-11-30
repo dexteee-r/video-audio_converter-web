@@ -6,11 +6,32 @@ metadata endpoints, etc.
 """
 
 import ipaddress
+import re
 import socket
 from typing import Optional
 from urllib.parse import urlparse
 
 MAX_URL_LENGTH = 2048
+MAX_STEM_LENGTH = 120
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}
+
+
+def split_upload_name(name: str) -> tuple[str, str]:
+    """Turn a visitor's file name into a safe (stem, extension) pair.
+
+    The name is only used to label the result: the upload itself is stored under
+    a fixed name. Directories, control characters and reserved names are removed.
+    """
+    base = re.split(r"[\\/]", name or "")[-1]
+    stem, dot, ext = base.rpartition(".")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]{1,5}", ext):
+        return "", ""
+    stem = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "_", stem).strip(" .-")[:MAX_STEM_LENGTH].rstrip(" .")
+    if not stem:
+        stem = "fichier"
+    if stem.split(".")[0].upper() in _WINDOWS_RESERVED:
+        stem = f"_{stem}"
+    return stem, ext.lower()
 
 
 def check_url(url: str) -> Optional[str]:

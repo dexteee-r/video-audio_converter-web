@@ -21,6 +21,15 @@ def fake_download(url, kind, out_dir, *, on_progress=None, should_cancel=None, *
     return {"filepath": path, "title": "Fake title"}
 
 
+def fake_convert(source, target, out_dir, *, stem="", on_progress=None, should_cancel=None, **options):
+    """Stand-in for server.converter.convert: copies the upload, no FFmpeg."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    on_progress({"state": "processing", "progress": 50.0})
+    path = out_dir / f"{stem}.{target}"
+    path.write_bytes(source.read_bytes())
+    return {"filepath": path, "title": stem}
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """TestClient with downloads redirected to tmp_path and a fake downloader."""
@@ -33,7 +42,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main.security, "check_url", lambda u: None if u.startswith("http") else "invalid_url")
 
     with TestClient(main.app) as c:
-        main.app.state.jobs = jobs.JobManager(download_dir=tmp_path, download_fn=fake_download)
+        main.app.state.jobs = jobs.JobManager(
+            download_dir=tmp_path, download_fn=fake_download, convert_fn=fake_convert
+        )
         yield c
 
 

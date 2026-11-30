@@ -5,17 +5,21 @@ Run locally:   venv\\Scripts\\python.exe -m uvicorn server.main:app --reload
 
 import asyncio
 import mimetypes
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
+from starlette.requests import ClientDisconnect
 
-from server import config, downloader, security
+from server import config, converter, downloader, security
+from server.converter import ConvertError
 from server.downloader import DownloaderError
 from server.jobs import JobManager, QueueFull, TooManyActive
 from server.ratelimit import RateLimiter
@@ -37,6 +41,12 @@ _STATUS = {
     "too_large": 422,
     "no_media": 422,
     "ffmpeg_missing": 503,
+    "libreoffice_missing": 503,
+    "unsupported_format": 422,
+    "empty_file": 400,
+    "upload_interrupted": 400,
+    "length_required": 411,
+    "file_too_large": 413,
     "rate_limited": 429,
     "busy": 429,
     "too_many_active": 429,
@@ -75,7 +85,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="YouTube Converter Web",
+    title="ytconverter",
     docs_url="/api/docs" if config.ENABLE_DOCS else None,
     openapi_url="/api/openapi.json" if config.ENABLE_DOCS else None,
     redoc_url=None,
@@ -102,6 +112,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # Without this, browsers guess how long files stay fresh and mix old and new
+    # scripts after an update. "no-cache" = reuse only after asking (cheap 304).
+    response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
     if not request.url.path.startswith(("/api/docs", "/api/openapi")):
         response.headers["Content-Security-Policy"] = _CSP
     return response
@@ -145,6 +158,14 @@ def health():
             "audio_formats": list(downloader.AUDIO_FORMATS),
             "lossless_audio": list(downloader.LOSSLESS_AUDIO),
             "audio_bitrates": list(downloader.AUDIO_BITRATES),
+        },
+        "convert": {
+            "max_upload_mb": config.MAX_UPLOAD_MB,
+            "ffmpeg": bool(converter.ffmpeg_path()),
+            "documents": bool(converter.soffice_path()),
+            "formats": converter.catalog(),
+            "resolutions": list(converter.RESOLUTIONS),
+            "audio_bitrates": list(converter.AUDIO_BITRATES),
         },
     }
 
@@ -198,6 +219,92 @@ def create_job(req: JobRequest, request: Request):
         raise _http_error("busy") from exc
     except TooManyActive as exc:
         raise _http_error("too_many_active") from exc
+    return job.public()
+
+
+@app.post("/api/convert", status_code=202)
+async def create_conversion(
+    request: Request,
+    name: str = Query(..., max_length=255, description="Original file name (labels the result)"),
+    target: str = Query(..., max_length=8),
+    quality: Literal["high", "balanced", "small"] = "balanced",
+    resolution: int = 0,
+    audio_bitrate: int = 192,
+    sample_rate: int = 0,
+    channels: int = 0,
+    image_quality: int = Query(85, ge=10, le=100),
+    max_width: int = Query(0, ge=0, le=20000),
+):
+    """Convert a file. The request body IS the file (no multipart), streamed to disk.
+
+    Everything that can be refused is refused before a single byte is read.
+    """
+    _rate_limit(request, "jobs", config.RATE_JOBS_PER_HOUR, 3600)
+
+    stem, ext = security.split_upload_name(name)
+    target = target.lower()
+    try:
+        group = converter.group_of(ext, target)
+    except ConvertError as exc:
+        raise _http_error(exc.code) from exc
+    if (
+        resolution not in converter.RESOLUTIONS
+        or audio_bitrate not in converter.AUDIO_BITRATES
+        or sample_rate not in converter.SAMPLE_RATES
+        or channels not in converter.CHANNELS
+    ):
+        raise _http_error("invalid_option")
+    if group == "document" and not converter.soffice_path():
+        raise _http_error("libreoffice_missing")
+    if group in ("video", "audio") and not converter.ffmpeg_path():
+        raise _http_error("ffmpeg_missing")
+
+    length = request.headers.get("content-length", "")
+    if not length.isdigit():
+        raise _http_error("length_required")
+    size, limit = int(length), config.MAX_UPLOAD_MB * 1024 * 1024
+    if size == 0:
+        raise _http_error("empty_file")
+    if limit and size > limit:
+        raise _http_error("file_too_large")
+
+    manager = request.app.state.jobs
+    try:
+        job = manager.reserve_upload(owner=_client_ip(request))
+    except QueueFull as exc:
+        raise _http_error("busy") from exc
+    except TooManyActive as exc:
+        raise _http_error("too_many_active") from exc
+
+    source = manager.job_dir(job) / "in" / f"source.{ext}"
+    try:
+        received = 0
+        with open(source, "wb") as out:
+            async for chunk in request.stream():
+                received += len(chunk)
+                job.last_received = time.time()
+                if received > size:
+                    break
+                await run_in_threadpool(out.write, chunk)
+        if received != size:
+            raise ClientDisconnect()
+    except ClientDisconnect as exc:
+        manager.abort(job, "upload_interrupted")
+        raise _http_error("upload_interrupted") from exc
+    except Exception:
+        manager.abort(job, "internal_error")
+        raise
+
+    manager.start_conversion(job, source, target, {
+        "stem": stem,
+        "quality": quality,
+        "resolution": resolution,
+        "audio_bitrate": audio_bitrate,
+        "sample_rate": sample_rate,
+        "channels": channels,
+        "image_quality": image_quality,
+        "max_width": max_width,
+    })
     return job.public()
 
 

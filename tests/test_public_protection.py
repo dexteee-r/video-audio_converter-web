@@ -14,6 +14,12 @@ def test_security_headers_on_api_and_static(client):
         assert "frame-ancestors 'none'" in h["content-security-policy"]
 
 
+def test_browsers_must_revalidate_files_after_an_update(client):
+    for path in ("/", "/app.js", "/i18n.js", "/style.css", "/sw.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache", path
+    assert client.get("/api/health").headers["cache-control"] == "no-store"
+
+
 def test_docs_are_disabled_by_default(client):
     assert client.get("/api/docs").status_code == 404
     assert client.get("/api/openapi.json").status_code == 404

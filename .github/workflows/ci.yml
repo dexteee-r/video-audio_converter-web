@@ -33,10 +33,15 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
 
+      # Real conversion tests need FFmpeg (they are skipped without it).
+      # LibreOffice is not installed: document tests only check the command line.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
 
-      # The suite is offline (fake downloader), so no FFmpeg or network is needed.
+      # No network needed: the downloader is faked.
       - name: Run tests
         run: python -m pytest
 

@@ -1,7 +1,7 @@
 /* Service worker: makes the site installable and keeps the app shell available
  * offline. Network-first for our own static files so a new deploy is picked up
  * immediately; the cache is only a fallback. The API is never cached. */
-const CACHE = "ytc-shell-v1";
+const CACHE = "ytc-shell-v4";
 
 self.addEventListener("install", () => self.skipWaiting());
 
@@ -19,7 +19,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })      // always revalidate with the server
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

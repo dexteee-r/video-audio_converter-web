@@ -63,6 +63,9 @@ def test_extras_are_bundled_into_a_zip(tmp_path):
     assert result.name == "Song.zip"
     with zipfile.ZipFile(result) as zf:
         assert sorted(zf.namelist()) == ["Song.fr.srt", "Song.jpg", "Song.mp3"]
+        # The media is stored as is (compressing a large video is wasted time).
+        assert zf.getinfo("Song.mp3").compress_type == zipfile.ZIP_STORED
+        assert zf.getinfo("Song.fr.srt").compress_type == zipfile.ZIP_DEFLATED
     assert not media.exists()  # originals removed, only the zip remains
 
 
@@ -74,7 +77,7 @@ def test_single_file_is_returned_as_is(tmp_path):
 
 def test_error_mapping():
     m = downloader._map_error
-    assert m(Exception("File is larger than max-filesize (10 bytes > 5 bytes)")).code == "too_large"
+    assert m(Exception("File is larger than max-filesize (10 bytes > 5 bytes)")).code == "download_too_large"
     assert m(Exception("Unsupported URL: https://x")).code == "unsupported_url"
     assert m(Exception("Sign in to confirm you're not a bot")).code == "auth_required"
     assert m(Exception("Video unavailable")).code == "unavailable"
